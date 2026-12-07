@@ -429,3 +429,4 @@ La distribución de la renta es asimétrica y las estimaciones se apoyan en el t
 - Wickham, H. (2016). *ggplot2: Elegant Graphics for Data Analysis*. Springer-Verlag New York.
 - Wickham, H., François, R., Henry, L., Müller, K., & Vaughan, D. (2026). *dplyr: A Grammar of Data Manipulation*. R package version 1.2.1. <https://doi.org/10.32614/CRAN.package.dplyr>
 - Xie, Y. (2026). *knitr: A General-Purpose Package for Dynamic Report Generation in R*. <https://yihui.org/knitr/>.
+- Wickham, H., Pedersen, T., & Seidel, D. (2023). *scales: Scale Functions for Visualization*. R package version 1.3.0. <https://scales.r-lib.org/>
