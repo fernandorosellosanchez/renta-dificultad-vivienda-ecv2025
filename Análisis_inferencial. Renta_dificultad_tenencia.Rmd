@@ -54,7 +54,6 @@ Table: Variables seleccionadas del fichero de microdatos de hogares de la ECV 20
 
 Se comenzará con una revisión de los datos para conocer sus características, encontrar datos ausentes y tomar decisiones que permitan hacer un correcto análisis inferencial. Se puede apreciar en el cuadro 3 que en la variable HS120 hay 50 observaciones *NAs*, al ser un número de valores muy reducido con respecto al tamaño de la muestra serán eliminados. A su vez, en la variable vhRentaa existen valores negativos y equivalentes a 0. Estos son 71 y 80 respectivamente. Los valores negativos se deben a que se incluyen posibilidades como pagos fiscales o transferencias superiores a los ingresos corrientes,rendimientos negativos del capital inmobiliario o que en un hogar puede haber un trabajador por cuenta propia que tenga pérdidas en dicho ejercicio. Los valores iguales a 0 pueden deberse a un desfase temporal entre los ingresos y la composición del hogar, financiación mediante ahorro previo o desacumulación de patrimonio (contablemente no constituyen un flujo de renta). Se van a mantener debido a que son realidades económicas válidas y su impacto es mínimo al ser el 0,51% de la muestra. 
 ```{r carga-datos}
-setwd("C:/Users/Nando/OneDrive/Documentos/Inferencia/Trabajo final/Entrega de la memoria")
 
 datos <- read.csv("ecv_2025.csv")
 
