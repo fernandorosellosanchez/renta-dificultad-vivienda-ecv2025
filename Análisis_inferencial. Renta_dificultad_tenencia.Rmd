@@ -1,0 +1,432 @@
+---
+title: "Análisis inferencial de la renta disponible por unidad de consumo según el régimen de tenencia de la vivienda en España"
+author: "Fernando Roselló Sánchez"
+date: "2026"
+output:
+  pdf_document:
+    toc: false
+    number_sections: true
+geometry: margin=2.5cm
+fontsize: 11pt
+lang: es
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+
+paquetes <- c("dplyr", "ggplot2")
+faltantes <- paquetes[
+!vapply(paquetes, requireNamespace,
+logical(1), quietly = TRUE)
+]
+if (length(faltantes) > 0) {
+install.packages(faltantes,
+repos = "https://cloud.r-project.org")
+}
+library(dplyr)
+library(ggplot2)
+
+# Formato de p-valores (evita escribir 0 cuando es extremadamente pequeño)
+fmt_p <- function(p) format.pval(p, digits = 3, eps = 1e-16)
+```
+
+# Planteamiento del problema y selección de los datos
+El acceso a la vivienda y la diferencia del esfuerzo económico que supone su tenencia constituyen uno de los principales ejes de desigualdad económica en España. El objetivo de este estudio es evaluar si existen diferencias estadísticamente significativas en el nivel de bienestar económico (medido a través de la renta disponible por unidad de consumo) y en las valoraciones subjetivas de dificultades financieras entre los hogares que residen en régimen de alquiler y aquellos que disponen de vivienda en propiedad (con o sin hipoteca). Es importante recalcar que este es un análisis descriptivo, no causal. Los propietarios y los inquilinos difieren en multitud de posibilidades como la edad, ocupación o región, no se pretende concluir categóricamente que el régimen de tenencia cause la diferencia de renta .
+
+Las preguntas y estimaciones son las siguientes:
+¿Cuál es el nivel medio de renta disponible por unidad de consumo  en los hogares españoles que viven de alquiler y en propiedad? Se abordará mediante estimación puntual y construcción de intervalos de confianza al 95%.   
+¿Existen diferencias significativas en la renta disponible por unidad de consumo media entre los hogares propietarios y los hogares en alquiler? Se resolverá mediante un contraste de hipótesis de diferencia de medias para dos muestras independientes, complementado con el intervalo de confianza de la diferencia.   
+¿Es significativamente mayor la proporción de hogares con dificultades para llegar a fin de mes entre los inquilinos respecto a los propietarios con hipoteca y sin hipoteca? Se evaluará mediante un contraste de hipótesis de diferencia de proporciones entre las poblaciones independientes, previamente se estimará la proporción de hogares con dificultades para cada grupo.
+
+Para responder a dichas preguntas se han extraído del INE los microdatos de la ECV de 2025 para acceder a las respuestas de dicha encuesta. La muestra recoge 29.369 observaciones de las cuales se acabaron usando 26.638, y se utilizarán las variables HH021, vhRentaa, HX240 y HS120 para calcular las variables simplificadas de interés para este trabajo. Se detalla en el siguiente cuadro:
+
+| Variable | Descripción en la ECV | Naturaleza | Función en el análisis |
+|:---------|:-------------------------------------|:-----------|:--------------------------------------------|
+| `HH021` | Régimen de tenencia de la vivienda (categorías 1 a 5) | Categórica | Creación de variable dicotómica que recoge dos posibilidades: Propiedad (1–2) frente a Alquiler de mercado (3), en la tercera pregunta se usan las categorías del 1 al 3 originales |
+| `vhRentaa` | Renta disponible total del hogar del año anterior (€) | Continua | Numerador para calcular la renta disponible por unidad de consumo (`renta_uc`) |
+| `HX240` | Unidades de consumo del hogar según la escala OCDE modificada | Continua | Denominador para calcular la renta disponible por unidad de consumo |
+| `HS120` | Capacidad del hogar para llegar a fin de mes (categorías del 1 al 6)| Categórica | Segmentación para crear el indicador binario de dificultad (del 1 al 3 dificultad para llegar a fin de mes, del 4 al 6 facilidad) económica para el contraste de proporciones.
+
+Table: Variables seleccionadas del fichero de microdatos de hogares de la ECV 2025.
+
+
+# Examen preliminar de los datos
+
+Se comenzará con una revisión de los datos para conocer sus características, encontrar datos ausentes y tomar decisiones que permitan hacer un correcto análisis inferencial. Se puede apreciar en el cuadro 3 que en la variable HS120 hay 50 observaciones *NAs*, al ser un número de valores muy reducido con respecto al tamaño de la muestra serán eliminados. A su vez, en la variable vhRentaa existen valores negativos y equivalentes a 0. Estos son 71 y 80 respectivamente. Los valores negativos se deben a que se incluyen posibilidades como pagos fiscales o transferencias superiores a los ingresos corrientes,rendimientos negativos del capital inmobiliario o que en un hogar puede haber un trabajador por cuenta propia que tenga pérdidas en dicho ejercicio. Los valores iguales a 0 pueden deberse a un desfase temporal entre los ingresos y la composición del hogar, financiación mediante ahorro previo o desacumulación de patrimonio (contablemente no constituyen un flujo de renta). Se van a mantener debido a que son realidades económicas válidas y su impacto es mínimo al ser el 0,51% de la muestra. 
+```{r carga-datos}
+setwd("C:/Users/Nando/OneDrive/Documentos/Inferencia/Trabajo final/Entrega de la memoria")
+
+datos <- read.csv("ecv_2025.csv")
+
+# Transformación variables texto a numéricas
+datos$HH021 <- as.numeric(as.character(datos$HH021))
+datos$HS120 <- as.numeric(as.character(datos$HS120))
+
+# Renta disponible por unidad de consumo
+datos$renta_uc <- datos$vhRentaa / datos$HX240
+
+# Régimen de tenencia con etiquetas (se define UNA sola vez y se reutiliza)
+datos$regimen5 <- factor(
+  datos$HH021, levels = 1:5,
+  labels = c("Propiedad sin hipoteca", "Propiedad con hipoteca",
+             "Alquiler (mercado)", "Alquiler (inferior)", "Cesión gratuita")
+)
+
+
+
+
+
+# Hacemos una tabla  unicamente de valores ausentes y anomalías
+control <- data.frame(
+  comprobacion = c("NA en HH021", "NA en vhRentaa", "NA en HX240", "NA en HS120",
+                   "HX240 <= 0", "Renta del hogar < 0", "Renta del hogar = 0"),
+  n = c(sum(is.na(datos$HH021)), sum(is.na(datos$vhRentaa)),
+        sum(is.na(datos$HX240)), sum(is.na(datos$HS120)),
+        sum(datos$HX240 <= 0, na.rm = TRUE),
+        sum(datos$vhRentaa < 0, na.rm = TRUE),
+        sum(datos$vhRentaa == 0, na.rm = TRUE))
+)
+
+
+knitr::kable(summary(datos[, c("HH021", "vhRentaa", "HX240", "HS120", "renta_uc")]), caption = "Resumen de las variables")
+
+knitr::kable(control, caption = "Comprobación de valores ausentes y negativos")
+```
+
+
+Siguiendo con la revisión de los datos, se ha transformado la variable renta disponible por hogar dividiéndola por unidad de consumo, una medida de ponderación que ajusta los ingresos de un hogar según su tamaño y edad para tener en cuenta las economías de escala, de esta forma tenemos una representación mucho más fiel de la renta de los hogares. Se aprecia en el cuadro 4 que la gran mayoría de los hogares de la muestra se encuentran en régimen de tenencia (1 y 2) y son propietarios. Observamos en el gráfico 1 que la renta media por unidad de consumo es muy similar en los grupos 1 y 2. En el gráfico 2 observamos la gran dispersión que existe, principalmente en el grupo de propietarios sin hipoteca. Podemos construir un primer grupo de propietarios con el conjunto de propietarios con hipoteca y sin hipoteca.
+Para el grupo de hogares en régimen de alquiler, en el caso de la cesión gratuita se obviará al estar completamente fuera de las categorías que se buscan analizar.
+En el grupo de alquileres por debajo del precio de mercado son viviendas protegidas, contratos antiguos o familiares, aunque no es posible acceder a datos más desagregados. Se observa en el cuadro 4 y gráfico 3 cómo es el grupo con menor renta media disponible y con dificultades para llegar a final de mes. Dado que el objetivo de este trabajo es hacer la comparación con perfiles de hogar que se encuentren en la situación más corriente, encontrarse en un régimen de alquiler a precio de mercado, no se incluirá dicho grupo en el de los de tenencia de alquiler. Si observamos el cuadro 4 veremos además que el grupo de alquiler por debajo del precio de mercado lo componen 914 hogares, en el caso del alquiler a precios de mercado tenemos 3733 hogares, si los uniéramos podría distorsionar el análisis. 
+No se realizará tratamiento de outliers ya que se considera que forman parte de la información relevante para llevar a cabo el estudio, forman parte de la realidad y se observa claramente una mayor parte de outliers positivos en los propietarios, lo que sesgaría a la baja la media de propietarios, tampoco hay un criterio claro y bien definido para su tratamiento en este caso.
+Tal como se ha citado previamente para el análisis de la tercera pregunta de investigación se transformará este indicador de forma dicotómica. En el gráfico 3 sí que observamos diferencias en las proporciones existentes entre los grupos sobre su percepción de dificultades financieras, en los cuatro primeros grupos existe un claro orden descendente en el que los hogares propietarios más del 50% no tendrían dificultades, en el caso del alquiler, menos del 40%. Los grupos que componen a los propietarios con respecto a esta variable no presentan una homogeneidad clara entre los datos, por lo que en la última pregunta se desagregarán los grupos con el fin de obtener una imagen más fiel.
+
+```{r resumen-regimen}
+resumen_hh021 <- datos %>%
+  filter(!is.na(regimen5), !is.na(renta_uc)) %>%
+  group_by(regimen5) %>%
+  summarise(n = n(),
+            renta_media = mean(renta_uc),
+            renta_mediana = median(renta_uc),
+            desv_tipica = sd(renta_uc))
+
+knitr::kable(
+  resumen_hh021,
+  col.names = c("Régimen de tenencia", "N", "Renta media (€)", "Renta mediana (€)", "Desv. típica (€)"),
+  digits = 0,
+  format.args = list(big.mark = ".", decimal.mark = ","),
+  caption = "Renta por unidad de consumo según régimen de tenencia"
+)
+
+
+
+# Gráfico de barras de la renta disponible por unidad de consumo por régimen de tenencia 
+etiquetas_x <- scales::label_wrap(12)
+ggplot(resumen_hh021,aes(x = regimen5, y = renta_media)) +
+  geom_col(fill = "lightblue") +
+  scale_x_discrete(labels = etiquetas_x) +
+  labs(title = "Gráfico 1" , x = "Régimen de tenencia", y = "Renta media por unidad de consumo (€)") +
+  theme_minimal()
+
+#Box Plot de la renta disponible por unidad de consumo por régimen de tenencia
+datos %>%
+  filter(!is.na(regimen5), !is.na(renta_uc)) %>%
+  ggplot(aes(x = regimen5, y = renta_uc)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.7, outlier.alpha = 0.2) +
+  scale_x_discrete(labels = etiquetas_x) +
+  labs(title = "Gráfico 2",x = "Régimen de tenencia (HH021)",
+       y = "Renta disponible por unidad de consumo (€)") +
+  theme_minimal()
+
+
+# Gráfico de barras apiladas al 100% para la composición de los hogares con dificultades en cada grupo
+niveles_hs <- c("Con mucha dificultad", "Con dificultad", "Con cierta dificultad",
+                "Con cierta facilidad", "Con facilidad", "Con mucha facilidad")
+
+comp_hs <- datos %>%
+  filter(!is.na(regimen5), !is.na(HS120)) %>%
+  mutate(hs120_etiqueta = factor(HS120, levels = 1:6, labels = niveles_hs)) %>%
+  count(regimen5, hs120_etiqueta) %>%
+  group_by(regimen5) %>%
+  mutate(porcentaje = n / sum(n)) %>%
+  ungroup()
+
+ggplot(comp_hs, aes(x = regimen5, y = porcentaje, fill = hs120_etiqueta)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = ifelse(porcentaje >= 0.04,
+                               scales::percent(porcentaje, accuracy = 1), "")),
+            position = position_stack(vjust = 0.5), size = 3) +
+  scale_x_discrete(labels = etiquetas_x) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_brewer(palette = "RdYlBu", name = "Llegar a fin de mes") +
+  labs(x = "Régimen de tenencia (HH021)",
+       y = "Porcentaje de hogares del régimen", title = "Gráfico 3") +
+  theme_minimal()
+
+
+```
+
+
+Se procede a graficar la distribución de la renta disponible para cada grupo. Tal como se observa en el gráfico 4 se realiza la comparación entre la curva normal teórica y la densidad de la muestra, se aprecia que la distribución que sigue la muestra se aleja de la normal. En los dos grupos el máximo de la curva de densidad se encuentra a la izquierda y por encima del pico de la normal. La asimetría hacia la derecha de la distribución también es notable, concentrándose la mayor parte de los hogares por debajo de la media de renta disponible, esto es coherente también con que la mediana sea inferior a la media. 
+En el qq plot (gráfico 5) se evidencia en la cola del lado derecho el peso que tienen las rentas más altas de los hogares para los dos grupos.
+Pese a ello, el análisis inferencial está justificado. Las observaciones son independientes (un hogar por observación), la renta tiene varianza finita y los tamaños muestrales son elevados (22.905 hogares en propiedad y 3.733 en alquiler). Aunque en cada grupo las observaciones de la renta disponible no parezcan distribuirse según una normal, por el teorema central del límite, la distribución del estimador de la media muestral se aproxima a una normal. Debido a esto los intervalos de confianza y los contrastes basados en la media muestral son válidos de forma aproximada.
+
+
+
+```{r grupos-definitivos}
+# Grupos definitivos: Propiedad (1 y 2) frente a Alquiler a precio de mercado (3).
+# Se excluyen la categoría 4 (alquiler inferior al mercado) y la 5 (cesión gratuita).
+df_prelim <- datos %>%
+  filter(HH021 %in% 1:3, !is.na(renta_uc)) %>%
+  mutate(regimen = factor(ifelse(HH021 %in% 1:2, "Propiedad", "Alquiler"),
+                          levels = c("Propiedad", "Alquiler")))
+
+# Dibujamos la normal teórica
+params_norm <- df_prelim %>%
+  group_by(regimen) %>%
+  summarise(media = mean(renta_uc), sd = sd(renta_uc))
+
+# Curva Normal teórica de cada grupo evaluada en una malla de puntos, seq para establecer el eje de las abscisas.
+curva_normal <- merge(params_norm, data.frame(x = seq(0, 100000, length.out = 300)))
+curva_normal$y <- dnorm(curva_normal$x, curva_normal$media, curva_normal$sd)
+
+# Histograma + densidad empírica (azul) frente a Normal teórica (rojo )
+ggplot(df_prelim, aes(x = renta_uc)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 50,
+                 fill = "grey80", color = "white") +
+  geom_density(color = "steelblue", linewidth = 1) +
+  geom_line(data = curva_normal, aes(x = x, y = y),
+            color = "firebrick", linetype = "dashed", linewidth = 0.9) +
+  facet_wrap(~ regimen, scales = "free_y") +
+  coord_cartesian(xlim = c(0, 100000)) +
+  labs(x = "Renta disponible por unidad de consumo (€)", y = "Densidad",title = "Gráfico 4", caption = "Línea azul: densidad empírica. Línea roja discontinua: Normal teórica estimada.") +
+  theme_minimal()
+
+# QQ-plot
+ggplot(df_prelim, aes(sample = renta_uc)) +
+  stat_qq(alpha = 0.2, color = "steelblue") +
+  stat_qq_line(color = "firebrick") +
+  facet_wrap(~ regimen) +
+  labs(x = "Cuantiles teóricos (Normal)", y = "Cuantiles muestrales (renta_uc)",title = "Gráfico 5") +
+  theme_minimal()
+```
+
+# Análisis inferencial
+
+Nivel de confianza de todos los intervalos: 95 %. Nivel de significación de todos los contrastes: $\alpha = 0{,}05$.
+Un intervalo de confianza al 95 % es un procedimiento que, aplicado a muchas muestras distintas, contiene el valor real del parámetro en el 95 % de ellas. El p-valor es la probabilidad de obtener un resultado muestral que discrepe tanto o más de la hipótesis nula que el observado, suponiendo que esta fuera cierta. Se rechaza $H_0$ cuando el p-valor es menor que $\alpha = 0{,}05$.
+
+## Renta media por unidad de consumo en cada grupo
+
+Parámetro: $\mu_P$ y $\mu_A$, renta media por unidad de consumo de los hogares en propiedad y en alquiler. Estimador puntual: la media muestral. Intervalo asintótico: $\bar{x} \pm z_{0.975}\, s/\sqrt{n}$.
+
+```{r p1}
+#Medias de cada grupo
+tabla_p1 <- df_prelim %>%
+  group_by(regimen) %>%
+  summarise(n = n(),
+            media = mean(renta_uc),
+            mediana = median(renta_uc),
+            desv = sd(renta_uc),
+            ee = desv / sqrt(n),
+            ic_inf = media - qnorm(0.975) * ee,
+            ic_sup = media + qnorm(0.975) * ee)
+
+knitr::kable(tabla_p1, digits = 1,
+             col.names = c("Régimen", "n", "Media (€)", "Mediana (€)",
+                           "Desv. típica", "Error estándar",
+                           "IC 95 % inf.", "IC 95 % sup."), caption = "Estimación de medias e IC", format.args = list(decimal.mark = ",", big.mark = "."))
+```
+
+La renta media estimada es de 25.374,8 € en los hogares propietarios (IC 95 %: 25.184,1 € – 25.565,5 €) y de 20.025,7 € en los inquilinos (IC : 19.617,7 € – 20.433,7 €). Los intervalos no se solapan, lo que anticipa una diferencia entre ambos grupos. El intervalo del alquiler es más ancho porque hay menos hogares (3.733 frente a 22.905).
+
+## Diferencia de rentas medias entre propietarios e inquilinos
+
+Parámetro: $\mu_P - \mu_A$. Contraste: $H_0: \mu_P = \mu_A$ frente a $H_1: \mu_P \neq \mu_A$, con nivel de significación $\alpha = 0{,}05$.
+
+Se usará el intervalo de confianza asintótico para la diferencia de medias con varianzas desconocidas, debido a que las observaciones de cada grupo son independientes entre sí, con esperanza y varianza finitas. Dicho intervalo además no exige que las varianzas ni los tamaños muestrales sean iguales, ni que los datos sigan una distribución concreta. Por el teorema central del límite, la cantidad pivotal
+
+$$
+Q_n = \frac{(\bar{X}_P - \bar{X}_A) - (\mu_P - \mu_A)}{\sqrt{\dfrac{S_P^2}{n_P} + \dfrac{S_A^2}{n_A}}} \xrightarrow{d} \mathcal{N}(0,1)
+$$
+
+se aproxima a una normal estándar, lo que da el intervalo de confianza al nivel $1-\alpha$:
+
+$$
+IC_{1-\alpha}(\mu_P - \mu_A) = \left[ \bar{X}_P - \bar{X}_A \pm z_{\alpha/2} \sqrt{\frac{S_P^2}{n_P} + \frac{S_A^2}{n_A}} \right].
+$$
+
+Para el contraste, bajo $H_0$ el estadístico $Z = (\bar{X}_P - \bar{X}_A)\big/\sqrt{S_P^2/n_P + S_A^2/n_A}$ sigue aproximadamente una $\mathcal{N}(0,1)$. Se rechaza $H_0$ si $|Z| > z_{\alpha/2}$, lo que es equivalente a que el 0 no pertenezca al intervalo.
+
+```{r p2}
+# Diferencia de medias con varianzas desconocidas 
+dif_medias <- function(x1, x2, nivel = 0.95) {
+  dif    <- mean(x1) - mean(x2)
+  ee     <- sqrt(var(x1) / length(x1) + var(x2) / length(x2))
+  z_crit <- qnorm(1 - (1 - nivel) / 2)
+  z      <- dif / ee
+  list(dif = dif, ee = ee, ic = dif + c(-1, 1) * z_crit * ee,
+       z = z, p_valor = 2 * pnorm(-abs(z)))
+}
+
+x_p <- df_prelim$renta_uc[df_prelim$regimen == "Propiedad"]
+x_a <- df_prelim$renta_uc[df_prelim$regimen == "Alquiler"]
+
+res_p2 <- dif_medias(x_p, x_a)
+
+resultado_p2 <- data.frame(
+  magnitud = c("Diferencia de medias (Propiedad - Alquiler), €",
+               "Error estándar (€)",
+               "IC 95 % inferior (€)", "IC 95 % superior (€)",
+               "Estadístico z", "p-valor"),
+  valor = c(round(res_p2$dif, 1), round(res_p2$ee, 1),
+            round(res_p2$ic[1], 1), round(res_p2$ic[2], 1),
+            round(res_p2$z, 2), fmt_p(res_p2$p_valor))
+)
+knitr::kable(resultado_p2, col.names = c("", "Resultado"), caption = "Resultados de la estimación de diferencia de medias, IC y contraste", format.args = list(decimal.mark = ",", big.mark = "."))
+```
+Como análisis de robustez, se repite el contraste con solo los propietarios con hipoteca.
+```{r p2-robustez}
+# Solo propietarios CON hipoteca frente a alquiler 
+x_hip <- datos$renta_uc[datos$HH021 == 2 & !is.na(datos$renta_uc)]
+res_rob <- dif_medias(x_hip, x_a)
+
+resultado_p2.1<-data.frame(diferencia = round(res_rob$dif, 1),
+           ic_inf = round(res_rob$ic[1], 1), ic_sup = round(res_rob$ic[2], 1),
+           z = round(res_rob$z, 2), p_valor = fmt_p(res_rob$p_valor), error=(res_rob$ee))
+knitr::kable(resultado_p2.1,col.names = c("Dif. de medias propietarios con hipoteca-inquilinos", "IC inferior","IC superior","z","p valor", "Error estándar" ),align     = "c",
+  booktabs  = TRUE, caption = "Estimación con el grupo con hipoteca", format.args = list(decimal.mark = ",", big.mark = "."))
+```
+
+La diferencia estimada es de 5.349,1 € a favor de los propietarios (IC 95 %: 4.898,7 € – 5.799,4 €). Como |z| = 23,28 supera el valor crítico 1,96, se rechaza $H_0$: la renta media difiere significativamente entre propietarios e inquilinos. El intervalo no contiene el 0, lo que es coherente con la decisión.Al comparar solo los propietarios con hipoteca la diferencia es de 5.960,7 y es significativa(IC : 5.447,8 € – 6.473,5 €) y la conclusión se mantiene.
+
+## Proporción de hogares con dificultad para llegar a fin de mes en cada grupo 
+
+Se define *dificultad* como HS120 = 1, 2 o 3 (llega a fin de mes con mucha dificultad, con dificultad o con cierta dificultad). 
+Parámetros: $p_A$, $p_S$ y $p_C$ proporción de hogares con dificultad para llegar a fin de mes en propiedad y en alquiler.  
+Estimador puntual: la proporción muestral $\hat{p}$. Intervalo asintótico: $\hat{p} \pm z_{0.975} \sqrt{\frac{\hat{p}(1 - \hat{p})}{n}}$.
+
+```{r}
+# Dificultad = HS120 en 1, 2 o 3. Tres grupos: Alquiler, Propiedad sin y con hipoteca
+df_hs <- datos %>%
+  filter(HH021 %in% 1:3, !is.na(HS120)) %>%
+  mutate(grupo = factor(HH021, levels = c(3, 1, 2),
+                        labels = c("Alquiler", "Propiedad sin hipoteca",
+                                   "Propiedad con hipoteca")),
+         dificultad = HS120 %in% 1:3)
+
+x <- c(tapply(df_hs$dificultad, df_hs$grupo, sum))     # hogares con dificultad
+n <- c(tapply(df_hs$dificultad, df_hs$grupo, length))  # hogares del grupo
+
+
+# Proporción de cada grupo con su IC 
+p  <- x / n
+ee <- sqrt(p * (1 - p) / n)
+
+tabla_p3 <- data.frame(grupo = names(x), n = n, con_dificultad = x,
+                       proporcion = p,
+                       ic_inf = p - qnorm(0.975) * ee,
+                       ic_sup = p + qnorm(0.975) * ee,
+                       row.names = NULL)
+knitr::kable(tabla_p3, digits = 3,
+             col.names = c("Grupo", "n", "Con dificultad", "Proporción",
+                           "IC 95 % inf.", "IC 95 % sup."), caption = "Estimación de proporciones", format.args = list(decimal.mark = ",", big.mark = "."))
+# Gráfico: proporciones con barras de error
+tabla_p3$grupo <- factor(tabla_p3$grupo,
+                         levels = c("Propiedad sin hipoteca",
+                                    "Propiedad con hipoteca", "Alquiler"))
+
+ggplot(tabla_p3, aes(x = grupo, y = proporcion)) +
+  geom_col(fill = "steelblue", alpha = 0.7, width = 0.6) +
+  geom_errorbar(aes(ymin = ic_inf, ymax = ic_sup), width = 0.15) +
+  scale_x_discrete(labels = scales::label_wrap(12)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Régimen de tenencia", title = "Gráfico 6",
+       y = "Hogares con dificultad para llegar a fin de mes",
+       caption = "Barras de error: IC al 95 %.") +
+  theme_minimal()
+```
+La proporción estimada de hogares con dificultad para llegar a fin de mes es del 61,7 % en alquiler (IC: 60,1 % – 63,2 %), del 47,9 % en propiedad con hipoteca (46,8 % – 49,0 %) y del 32,8 % en propiedad sin hipoteca (32,0 % – 33,5 %). Los intervalos de los tres grupos no se solapan. Se usa la aproximación normal, adecuada debido a que en los tres grupos hay más de 10 hogares con dificultad y más de 10 sin ella.
+
+## Diferencia de proporciones
+Como los hogares propietarios con y sin hipoteca difieren de forma notable en esta variable, no se agrupan: se comparan tres grupos. Parámetros: $p_A$ - $p_S$ y $p_A$ - $p_C$, diferencia de proporción de hogares con dificultad en alquiler y en propiedad sin hipoteca, y , entre los hogares con dificultad en alquiler y en propiedad con hipoteca. Contrastes: $H_0: p_A = p_S$ frente a $H_1: p_A > p_S$, y $H_0: p_A = p_C$ frente a $H_1: p_A > p_C$, con $\alpha = 0{,}05$.
+
+Se usa la aproximación normal. El intervalo de confianza de la diferencia de proporciones es
+$$
+(\hat{p}_1-\hat{p}_2) \pm z_{\alpha/2}\sqrt{\frac{\hat{p}_1(1-\hat{p}_1)}{n_1}+\frac{\hat{p}_2(1-\hat{p}_2)}{n_2}}.
+$$
+Para el contraste, bajo $H_0$ se usa la proporción combinada $\hat{p}$ de los dos grupos y el estadístico
+$$
+Z = \frac{\hat{p}_1-\hat{p}_2}{\sqrt{\hat{p}(1-\hat{p})\left(\frac{1}{n_1}+\frac{1}{n_2}\right)}} \approx \mathcal{N}(0,1),
+$$
+rechazando $H_0$ si $Z > z_{\alpha}$ .
+
+```{r p3}
+
+
+# Diferencia de proporciones p1 - p2
+dif_prop <- function(x1, n1, x2, n2, nivel = 0.95) {
+  x1 <- as.numeric(x1); n1 <- as.numeric(n1)
+  x2 <- as.numeric(x2); n2 <- as.numeric(n2)
+  p1 <- x1 / n1
+  p2 <- x2 / n2
+  dif    <- p1 - p2
+  ee_ic  <- sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2)
+  p_comb <- (x1 + x2) / (n1 + n2)
+  ee_0   <- sqrt(p_comb * (1 - p_comb) * (1 / n1 + 1 / n2))
+  z      <- dif / ee_0
+  list(dif = dif, ic = dif + c(-1, 1) * qnorm(1 - (1 - nivel) / 2) * ee_ic,
+       z = z, p_valor = pnorm(z, lower.tail = FALSE))
+}
+
+fila <- function(nombre, r) {
+  data.frame(comparacion = nombre, diferencia = round(r$dif, 4),
+             ic_inf = round(r$ic[1], 4), ic_sup = round(r$ic[2], 4),
+             z = round(r$z, 2), p_valor = fmt_p(r$p_valor))
+}
+
+resultado_p3 <- rbind(
+  fila("Alquiler - Propiedad sin hipoteca",
+       dif_prop(x["Alquiler"], n["Alquiler"],
+                x["Propiedad sin hipoteca"], n["Propiedad sin hipoteca"])),
+  fila("Alquiler - Propiedad con hipoteca",
+       dif_prop(x["Alquiler"], n["Alquiler"],
+                x["Propiedad con hipoteca"], n["Propiedad con hipoteca"])))
+knitr::kable(resultado_p3, col.names = c("Comparación", "Diferencia",
+                                         "IC 95 % inf.", "IC 95 % sup.",
+                                         "z", "p-valor (unilateral)"), caption = "Estimación de diferencias de proporciones", format.args = list(decimal.mark = ",", big.mark = "."))
+
+
+```
+
+La proporción de hogares con dificultad es 28,9 puntos porcentuales mayor en alquiler que en propiedad sin hipoteca (IC : 27,2 – 30,6) y 13,7 puntos mayor que en propiedad con hipoteca (IC: 11,8 – 15,7). En ambos contrastes el p-valor es prácticamente nulo, por lo que se rechaza $H_0$. La proporción es significativamente mayor entre los inquilinos que en cualquiera de los dos tipos de propiedad. Además, ningún intervalo incluye el 0.
+
+# Discusión y conclusiones
+
+Respondiendo a las tres cuestiones planteadas.  
+La renta media por unidad de consumo estimada es de unos 25.400 € en los hogares propietarios y de unos 20.000 € en los hogares en alquiler a precio de mercado.
+
+Los hogares propietarios tienen en promedio una renta 5.350 € mayor por unidad de consumo, en torno a un 27 % más que los inquilinos. La diferencia es estadísticamente significativa y se mantiene al comparar solo los propietarios con hipoteca.
+
+La proporción de hogares con dificultad es del 61,7 % en alquiler, del 47,9 % en propiedad con hipoteca y del 32,8 % en propiedad sin hipoteca. La proporción es significativamente mayor entre los inquilinos que en cualquiera de los dos tipos de propiedad (28,9 y 13,7 puntos porcentuales más, respectivamente).
+
+
+Como conclusión: los hogares inquilinos tienen, en promedio, una renta menor y más dificultades percibidas que los propietarios. Los propietarios con y sin hipoteca tienen rentas medias similares de 25.986 € y 25.067 € respectivamente, pero difieren mucho en dificultad. Pese a que la renta media de los hogares con hipoteca sea incluso ligeramente superior, el 47,9 % declaran tener dificultad frente al 32,8 % en los hogares sin hipoteca . Esto sugiere que el pago mensual de una hipoteca o un alquiler podría influir en la percepción de dificultad. Esto es una hipótesis compatible con los datos, no un resultado contrastado; muchas otras variables, como la edad, la región o el consumo por hogar, por ejemplo, podrían explicar parte de la sensación subjetiva de dificultades financieras.
+
+En definitiva, los resultados son descriptivos, presentan diferencias entre grupos, pero no permiten afirmar que el régimen de tenencia cause esas diferencias, para lo cual haría falta controlar por otras variables o un diseño distinto.
+
+Limitaciones:
+La ECV no es un muestreo aleatorio simple (es una encuesta estratificada y por etapas con factores de ponderación que no se han usado), por lo que los intervalos pueden ser algo más estrechos de lo real y las estimaciones no son exactamente poblacionales.  
+HS120 es una variable subjetiva, y su simplificación al hacerla dicotómica pierde información. 
+La renta disponible no descuenta los gastos de vivienda (alquiler o hipoteca), por lo que no recoge la carga que estos suponen para cada hogar
+Se han excluido 2.731 hogares en alquiler inferior al mercado o cesión gratuita, por lo que los resultados se refieren solo a propietarios y a inquilinos de mercado. 
+La renta es la del año anterior, mientras que la percepción de dificultad es actual. 
+La distribución de la renta es asimétrica y las estimaciones se apoyan en el teorema central del límite, que es aproximado.
+
+
+# Referencias
+
+- Instituto Nacional de Estadística (2025). *Encuesta de Condiciones de Vida (ECV) 2025. Microdatos y diseño de registro*. <https://www.ine.es> (consultado en diciembre de 2026).
+- R Core Team (2026). *R: A Language and Environment for Statistical Computing*. R Foundation for Statistical Computing, Vienna, Austria. <https://www.R-project.org/>.
+- Wickham, H. (2016). *ggplot2: Elegant Graphics for Data Analysis*. Springer-Verlag New York.
+- Wickham, H., François, R., Henry, L., Müller, K., & Vaughan, D. (2026). *dplyr: A Grammar of Data Manipulation*. R package version 1.2.1. <https://doi.org/10.32614/CRAN.package.dplyr>
+- Xie, Y. (2026). *knitr: A General-Purpose Package for Dynamic Report Generation in R*. <https://yihui.org/knitr/>.
